@@ -120,7 +120,13 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
         }
     }
 
-    
+    async revokeRefreshFamily(userId: string, familyId: string): Promise<void> {
+        try {
+            await this.client.del(this.formatRefreshFamilyKey(userId, familyId));
+        } catch (err) {
+            this.logger.warn(`Failed to revoke refresh family for user '${userId}':`, err);
+        }
+    }
 
 
 
