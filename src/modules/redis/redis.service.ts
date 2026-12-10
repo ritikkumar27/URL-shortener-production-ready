@@ -18,9 +18,9 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     //! means we are telling TS that this property will be initialised before it is used.
     //it will be initialised on lifecycle hook OnModuleInit
 
-    private readonly DEFAULT_LINK_TTL = 60*60*24;
+    private readonly DEFAULT_LINK_TTL = 60 * 60 * 24;
 
-    constructor(private readonly configService: ConfigService) {}
+    constructor(private readonly configService: ConfigService) { }
 
     onModuleInit() {
         const host = this.configService.get<string>('REDIS_HOST', 'localhost');
@@ -33,7 +33,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
             password: password || undefined,
             lazyConnect: true,
             maxRetriesPerRequest: 3,
-            retryStrategy: (times) => Math.min(times*50, 2000),
+            retryStrategy: (times) => Math.min(times * 50, 2000),
 
         });
 
@@ -66,7 +66,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
             const data = await this.client.get(this.formatLinkKey(shortCode));
             if (!data) return null; //cache miss
             return JSON.parse(data) as CachedLink; //cache hit
-            
+
         } catch (err) {
             this.logger.warn(`Failed to read cache for '${shortCode}':`, err);
             return null;
@@ -75,12 +75,12 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
 
 
-    async setCachedLink(shortCode: string, link: CachedLink, ttlSeconds = this.DEFAULT_LINK_TTL): Promise<void>{
+    async setCachedLink(shortCode: string, link: CachedLink, ttlSeconds = this.DEFAULT_LINK_TTL): Promise<void> {
         try {
             const key = this.formatLinkKey(shortCode);
             await this.client.set(key, JSON.stringify(link), 'EX', ttlSeconds);
 
-        }catch (err) {
+        } catch (err) {
             this.logger.warn(`Failed to cache link '${shortCode}', err`);
 
         }
@@ -91,7 +91,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
             await this.client.del(this.formatLinkKey(shortCode));
             this.logger.debug(`Cache invalidated for shortCode: ${shortCode}`);
 
-        }catch (err) {
+        } catch (err) {
             this.logger.warn(`Failed to invalidate cache for '${shortCode}':`, err);
 
         }
@@ -101,10 +101,29 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
         return `auth:refresh_family:${userId}:${familyId}`;
     }
 
+    async setRefreshTokenHash(
+        userId: string,
+        familyId: string,
+        tokenHash: string,
+        ttlSeconds: number,
+    ): Promise<void> {
+        const key = this.formatRefreshFamilyKey(userId, familyId);
+        await this.client.set(key, tokenHash, 'EX', ttlSeconds);
+    }
 
-
+    async getRefreshTokenHash(userId: string, familyId: string): Promise<string | null> {
+        try {
+            return await this.client.get(this.formatRefreshFamilyKey(userId, familyId));
+        } catch (err) {
+            this.logger.warn(`Failed to read refresh family for user '${userId}':`, err);
+            return null;
+        }
+    }
 
     
+
+
+
 
 
 }
