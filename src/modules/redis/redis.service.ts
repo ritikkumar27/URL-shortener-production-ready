@@ -97,6 +97,10 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
         }
     }
 
+    private formatRefreshFamilyKey(userId: string, familyId: string): string {
+        return `auth:refresh_family:${userId}:${familyId}`;
+    }
+
 
 
 
