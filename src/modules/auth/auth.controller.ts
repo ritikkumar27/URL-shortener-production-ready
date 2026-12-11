@@ -33,6 +33,14 @@ export class AuthController {
     return this.authService.refreshToken(dto);
   }
 
+  @Public()
+  @Post('logout')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({summary: 'Logout and revoke the current refresh token family'})
+  logout(@Body() dto: RefreshTokenDto) {
+    return this.authService.logout(dto);
+  }
+
   @Get('me')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get current logged-in user profile' })
