@@ -18,7 +18,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     //! means we are telling TS that this property will be initialised before it is used.
     //it will be initialised on lifecycle hook OnModuleInit
 
-    private readonly DEFAULT_LINK_TTL = 60 * 60 * 24;
+    private readonly DEFAULT_LINK_TTL = 60 * 5;
 
     constructor(private readonly configService: ConfigService) { }
 
@@ -28,19 +28,23 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
         const password = this.configService.get<string>('REDIS_PASSWORD');
 
         this.client = new Redis({
-            host: host,
-            port: port,
+            host,
+            port,
             password: password || undefined,
             lazyConnect: true,
-            maxRetriesPerRequest: 3,
-            retryStrategy: (times) => Math.min(times * 50, 2000),
-
+            enableOfflineQueue: false,
+            maxRetriesPerRequest: 1,
+            retryStrategy: (times) => Math.min(times * 100, 5000),
         });
 
         this.client.on('connect', () => this.logger.log('Connected to Redis'));
-        this.client.on('error', (err) => this.logger.log('Redis error:', err));
+        this.client.on('error', (err) => this.logger.error(`Redis error: ${err.message}`));
 
-        return this.client.connect();
+        this.client.connect().catch((err) => {
+            this.logger.error(
+                `Initial Redis connection failed (API starting in degraded mode): ${err.message}`,
+            );
+        });
     }
 
     async onModuleDestroy() {
