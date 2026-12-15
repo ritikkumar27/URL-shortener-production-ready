@@ -8,7 +8,8 @@ import { ANALYTICS_QUEUE, RECORD_CLICK_JOB, ClickEventPayload } from './analytic
 @Injectable()
 export class AnalyticsService {
 
-    private readonly logger = new Logger('BullModule');
+    private enqueueFailureCount = 0;
+    private readonly logger = new Logger(AnalyticsService.name);
     constructor(
         @InjectQueue(ANALYTICS_QUEUE) private readonly analyticsQueue: Queue,
         private readonly prismaService : PrismaService,
@@ -20,16 +21,63 @@ export class AnalyticsService {
 
     // clickevent pus
     async trackClick(payload: ClickEventPayload): Promise<void> {
-        await this.analyticsQueue.add(RECORD_CLICK_JOB, payload, {
-            removeOnComplete: 1000,
-            removeOnFail: 5000,
-            attempts: 3,
-            backoff: {
-                type: 'exponential',
-                delay: 1000,
-            },
-        },
-    )};
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            const addJob = this.analyticsQueue.add(RECORD_CLICK_JOB, payload, {
+                removeOnComplete: 1000,
+                removeOnFail: 5000,
+                attempts: 3,
+                backoff: {
+                    type: 'exponential',
+                    delay: 1000,
+                },
+            });
+
+            // Prevent unhandled rejection if addJob rejects after timeout wins the race
+            addJob.catch(() => {});
+
+            const timeout = new Promise<never>((_, reject) => {
+                timer = setTimeout(
+                    () => reject(new Error('Analytics queue enqueue timed out')),
+                    1000,
+                );
+            });
+
+            await Promise.race([addJob, timeout]);
+        } catch (err) {
+            this.enqueueFailureCount++;
+            this.logger.error(
+                `Failed to enqueue click for link ${payload.linkId} (total enqueue failures: ${this.enqueueFailureCount})`,
+                err instanceof Error ? err.stack : String(err),
+            );
+            throw err;
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+    }
+
+    async getQueueHealth() {
+        try {
+            const counts = await this.analyticsQueue.getJobCounts(
+                'waiting',
+                'active',
+                'failed',
+            );
+            return {
+                status: 'up',
+                waiting: counts.waiting ?? 0,
+                active: counts.active ?? 0,
+                failed: counts.failed ?? 0,
+                enqueueFailures: this.enqueueFailureCount,
+            };
+        } catch (err) {
+            return {
+                status: 'down',
+                error: err instanceof Error ? err.message : 'Queue unavailable',
+                enqueueFailures: this.enqueueFailureCount,
+            };
+        }
+    }
 
     async getLinkAnalytics(linkId: string, userId: string) {
         const link = await this.prismaService.link.findFirst({
