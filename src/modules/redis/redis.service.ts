@@ -85,19 +85,28 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
             await this.client.set(key, JSON.stringify(link), 'EX', ttlSeconds);
 
         } catch (err) {
-            this.logger.warn(`Failed to cache link '${shortCode}', err`);
+            this.logger.warn(`Failed to cache link '${shortCode}':`, err);
 
         }
     }
 
-    async invalidateCachedLink(shortCode: string) {
+    async invalidateCachedLink(shortCode: string): Promise<boolean> {
         try {
             await this.client.del(this.formatLinkKey(shortCode));
             this.logger.debug(`Cache invalidated for shortCode: ${shortCode}`);
-
+            return true;
         } catch (err) {
-            this.logger.warn(`Failed to invalidate cache for '${shortCode}':`, err);
+            this.logger.error(`Failed to invalidate cache for '${shortCode}':`, err);
+            return false;
+        }
+    }
 
+    async isHealthy(): Promise<boolean> {
+        try {
+            const res = await this.client.ping();
+            return res === 'PONG';
+        } catch {
+            return false;
         }
     }
 
