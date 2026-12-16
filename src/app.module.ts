@@ -15,6 +15,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { APP_GUARD } from '@nestjs/core';
 import { AuthModule } from './modules/auth/auth.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { HealthModule } from './modules/health/health.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 
 import {ThrottlerModule} from '@nestjs/throttler';
@@ -48,6 +49,7 @@ import {ThrottlerGuard} from '@nestjs/throttler';
     RedisModule,
     AuthModule,
     AnalyticsModule,
+    HealthModule,
   ],
   controllers: [AppController],
   providers: [AppService,
