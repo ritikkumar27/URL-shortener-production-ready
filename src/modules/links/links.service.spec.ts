@@ -3,7 +3,7 @@ import { LinksService } from './links.service';
 import { PrismaService } from '../../database/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { ConfigService } from '@nestjs/config';
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 
 
 // creating fake version of dependencies
@@ -11,13 +11,17 @@ import { ConflictException } from '@nestjs/common';
 const mockPrismaService = {
     link: {
         findUnique: jest.fn(),
+        findFirst: jest.fn(),
         create: jest.fn(),
+        update: jest.fn(),
+        delete: jest.fn(),
     }
 }
 
 const mockRedisService = {
     setCachedLink: jest.fn(),
     getCachedLink: jest.fn(),
+    invalidateCachedLink: jest.fn().mockResolvedValue(true),
 }
 
 
@@ -50,6 +54,7 @@ describe('LinksService', () => {
 
         // clring historuy of mock fxn before every test
         jest.clearAllMocks();
+        redis.invalidateCachedLink.mockResolvedValue(true);
     });
 
     it('should be defined', () => {
@@ -182,6 +187,77 @@ describe('LinksService', () => {
             await expect(service.resolveShortCode('test')).rejects.toThrow('Password required');
         });
 
+    });
+
+    describe('cache invalidation failure resilience', () => {
+        it('should bypass stale Redis cache and read from DB after invalidateCachedLink fails on update()', async () => {
+            prisma.link.findFirst.mockResolvedValue({
+                id: 'link-1',
+                shortCode: 'abc123',
+                originalUrl: 'https://old-url.com/',
+                isActive: true,
+                passwordHash: null,
+                expiresAt: null,
+            });
+            prisma.link.update.mockResolvedValue({
+                id: 'link-1',
+                shortCode: 'abc123',
+                originalUrl: 'https://new-url.com/',
+                isActive: true,
+                passwordHash: null,
+                expiresAt: null,
+            });
+            redis.invalidateCachedLink.mockResolvedValueOnce(false);
+
+            await service.update('link-1', { originalUrl: 'https://new-url.com' });
+
+            // Even if Redis still holds the old value, resolveShortCode must skip getCachedLink
+            redis.getCachedLink.mockResolvedValue({
+                id: 'link-1',
+                originalUrl: 'https://old-url.com/',
+                isActive: true,
+                expiresAt: null,
+                isProtected: false,
+            });
+            prisma.link.findUnique.mockResolvedValue({
+                id: 'link-1',
+                shortCode: 'abc123',
+                originalUrl: 'https://new-url.com/',
+                isActive: true,
+                passwordHash: null,
+                expiresAt: null,
+            });
+            redis.invalidateCachedLink.mockResolvedValueOnce(true);
+
+            const resolved = await service.resolveShortCode('abc123');
+
+            expect(resolved.originalUrl).toBe('https://new-url.com/');
+            expect(redis.getCachedLink).not.toHaveBeenCalled();
+            expect(prisma.link.findUnique).toHaveBeenCalledWith({
+                where: { shortCode: 'abc123' },
+            });
+        });
+
+        it('should throw NotFoundException after invalidateCachedLink fails on remove()', async () => {
+            prisma.link.findFirst.mockResolvedValue({
+                id: 'link-2',
+                shortCode: 'del123',
+                originalUrl: 'https://example.com/',
+                isActive: true,
+                passwordHash: null,
+                expiresAt: null,
+            });
+            prisma.link.delete.mockResolvedValue({ id: 'link-2' });
+            redis.invalidateCachedLink.mockResolvedValueOnce(false);
+
+            await service.remove('link-2');
+
+            prisma.link.findUnique.mockResolvedValue(null);
+            redis.invalidateCachedLink.mockResolvedValueOnce(true);
+
+            await expect(service.resolveShortCode('del123')).rejects.toThrow(NotFoundException);
+            expect(redis.getCachedLink).not.toHaveBeenCalled();
+        });
     });
 
    
