@@ -66,29 +66,6 @@ export class RedirectController {
         }
         throw error;
     }
-        // const link = await this.linksService.resolveShortCode(code);
-
-        // const ip = 
-        //     (req.headers['cf-connecting-ip'] as string) ||
-        //     (req.headers['x-forwarded-for'] as string)?.split(',')[0] ||
-        //     req.ip ||
-        //     req.socket.remoteAddress ||
-        //     '127.0.0.1';
-
-        // const userAgent = req.headers['user-agent'] || 'Unknown';
-        // const referrer = req.headers['referer'] || req.headers['referrer'] as string || undefined;
-
-
-        // this.analyticsService.trackClick({
-        //     linkId: link.id,
-        //     ip,
-        //     userAgent,
-        //     referrer,
-        //     timestamp: new Date().toISOString(),
-        // }).catch(() => {});
-
-        
-        // return res.redirect(HttpStatus.FOUND, link.originalUrl);
     }
 
 
