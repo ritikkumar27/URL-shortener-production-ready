@@ -135,7 +135,7 @@ export class LinksService {
       }
 
       if (cached.expiresAt && new Date(cached.expiresAt) < new Date()) {
-        await this.redisService.invalidateCachedLink(shortCode);
+        await this.invalidateCacheOrMarkStale(shortCode);
         throw new GoneException('This short URL has expired');
       }
 
