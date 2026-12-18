@@ -3,7 +3,7 @@ import { LinksService } from './links.service';
 import { PrismaService } from '../../database/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { ConfigService } from '@nestjs/config';
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 
 
 // creating fake version of dependencies
@@ -15,6 +15,7 @@ const mockPrismaService = {
         create: jest.fn(),
         update: jest.fn(),
         delete: jest.fn(),
+        count: jest.fn(),
     }
 }
 
@@ -26,7 +27,9 @@ const mockRedisService = {
 
 
 const mockConfigService = {
-    get: jest.fn().mockReturnValue('http://localhost:3000')
+    get: jest.fn((key: string, defaultValue?: unknown) =>
+        key === 'BASE_URL' ? 'http://localhost:3000' : defaultValue,
+    ),
 }
 
 describe('LinksService', () => {
@@ -257,6 +260,59 @@ describe('LinksService', () => {
 
             await expect(service.resolveShortCode('del123')).rejects.toThrow(NotFoundException);
             expect(redis.getCachedLink).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('abuse controls (anonymous expiry & user quota)', () => {
+        it('assigns a default 30-day expiresAt when creating an anonymous link without expiresAt', async () => {
+            const before = Date.now();
+            prisma.link.findUnique.mockResolvedValue(null);
+            prisma.link.create.mockImplementation(async ({ data }) => ({
+                id: 'anon-1',
+                ...data,
+                isActive: true,
+            }));
+
+            await service.create({
+                originalUrl: 'https://example.com',
+                customCode: 'anon-link',
+            });
+
+            const createCall = prisma.link.create.mock.calls[0][0];
+            expect(createCall.data.userId).toBeNull();
+            expect(createCall.data.expiresAt).toBeInstanceOf(Date);
+
+            const expectedMin = before + 29 * 24 * 60 * 60 * 1000;
+            expect(createCall.data.expiresAt.getTime()).toBeGreaterThan(expectedMin);
+        });
+
+        it('keeps expiresAt null for authenticated users when no expiresAt is provided', async () => {
+            prisma.link.count.mockResolvedValue(5);
+            prisma.link.findUnique.mockResolvedValue(null);
+            prisma.link.create.mockImplementation(async ({ data }) => ({
+                id: 'user-link-1',
+                ...data,
+                isActive: true,
+            }));
+
+            await service.create(
+                { originalUrl: 'https://example.com', customCode: 'auth-link' },
+                'user-1',
+            );
+
+            const createCall = prisma.link.create.mock.calls[0][0];
+            expect(createCall.data.userId).toBe('user-1');
+            expect(createCall.data.expiresAt).toBeNull();
+        });
+
+        it('throws ForbiddenException when an authenticated user exceeds MAX_LINKS_PER_USER', async () => {
+            prisma.link.count.mockResolvedValue(500);
+
+            await expect(
+                service.create({ originalUrl: 'https://example.com' }, 'user-1'),
+            ).rejects.toThrow(ForbiddenException);
+
+            expect(prisma.link.create).not.toHaveBeenCalled();
         });
     });
 
