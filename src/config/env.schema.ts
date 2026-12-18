@@ -5,6 +5,9 @@ export const envSchema = z.object({
   PORT: z.coerce.number().default(3000),
   BASE_URL: z.string().url().default('http://localhost:3000'),
   API_PREFIX: z.string().default('api/v1'),
+  TRUST_PROXY: z.string().default('false'),
+  ANONYMOUS_LINK_TTL_DAYS: z.coerce.number().int().min(1).default(30),
+  MAX_LINKS_PER_USER: z.coerce.number().int().min(1).default(500),
 
   DATABASE_URL: z.string(),
   DB_HOST: z.string().default('localhost'),
@@ -26,6 +29,14 @@ export const envSchema = z.object({
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;
+
+export function parseTrustProxy(value: string): boolean | number | string {
+  const trimmed = value.trim().toLowerCase();
+  if (trimmed === 'true') return true;
+  if (trimmed === 'false' || trimmed === '') return false;
+  if (/^\d+$/.test(trimmed)) return Number(trimmed);
+  return value.trim();
+}
 
 export function validateEnv(config: Record<string, unknown>): EnvConfig {
   const parsed = envSchema.safeParse(config);

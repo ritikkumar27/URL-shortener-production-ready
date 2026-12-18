@@ -1,17 +1,23 @@
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { cleanupOpenApiDoc, ZodValidationPipe } from 'nestjs-zod';
 import { AppModule } from './app.module';
-import {RequestMethod} from "@nestjs/common";
+import { parseTrustProxy } from './config/env.schema';
 
 async function bootstrap() {
 
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
   const configService = app.get(ConfigService);
 
   const port = configService.get<number>('PORT', 3000);
   const apiPrefix = configService.get<string>('API_PREFIX', 'api/v1');
+  const trustProxy = parseTrustProxy(
+    configService.get<string>('TRUST_PROXY', 'false'),
+  );
+
+  app.set('trust proxy', trustProxy);
 
   // app.setGlobalPrefix(apiPrefix, {exclude: [':code']});
   // Global prefix is managed explicitly on API controllers to avoid route collisions with root redirects (/:code)
