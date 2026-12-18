@@ -63,4 +63,37 @@ describe('RedirectController', () => {
 
     warnSpy.mockRestore();
   });
+
+  it('uses req.ip and ignores spoofable x-forwarded-for / cf-connecting-ip headers', async () => {
+    mockLinksService.resolveShortCode.mockResolvedValue({
+      id: 'link-456',
+      originalUrl: 'https://example.com/',
+    });
+    mockAnalyticsService.trackClick.mockResolvedValue(undefined);
+
+    const req = {
+      headers: {
+        'user-agent': 'jest-test',
+        'x-forwarded-for': '1.2.3.4',
+        'cf-connecting-ip': '5.6.7.8',
+      },
+      ip: '198.51.100.10',
+      socket: { remoteAddress: '127.0.0.1' },
+    } as unknown as Request;
+
+    const res = {
+      redirect: jest.fn().mockReturnThis(),
+      status: jest.fn().mockReturnThis(),
+      send: jest.fn().mockReturnThis(),
+    } as unknown as Response;
+
+    await controller.redirect('ex', res, req);
+
+    expect(mockAnalyticsService.trackClick).toHaveBeenCalledWith(
+      expect.objectContaining({
+        linkId: 'link-456',
+        ip: '198.51.100.10',
+      }),
+    );
+  });
 });
