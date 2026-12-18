@@ -7,6 +7,7 @@ import {
     GoneException,
     UnauthorizedException,
     BadRequestException,
+    ForbiddenException,
 } from '@nestjs/common';
 
 import { Prisma } from '@prisma/client';
@@ -23,7 +24,9 @@ import { ConfigService } from '@nestjs/config';
 @Injectable()
 export class LinksService {
   private readonly logger = new Logger(LinksService.name);
-  private readonly baseUrl : string;
+  private readonly baseUrl: string;
+  private readonly anonymousLinkTtlDays: number;
+  private readonly maxLinksPerUser: number;
   private readonly staleCacheCodes = new Set<string>();
 
   constructor(
@@ -31,12 +34,36 @@ export class LinksService {
     private readonly redisService: RedisService,
     private readonly configService: ConfigService
   ) {
-    this.baseUrl = this.configService.get<string>('BASE_URL', 'http://localhost:3000')
+    this.baseUrl = this.configService.get<string>('BASE_URL', 'http://localhost:3000');
+    const ttlDays = Number(this.configService.get('ANONYMOUS_LINK_TTL_DAYS', 30));
+    this.anonymousLinkTtlDays = Number.isFinite(ttlDays) && ttlDays > 0 ? ttlDays : 30;
+    const maxLinks = Number(this.configService.get('MAX_LINKS_PER_USER', 500));
+    this.maxLinksPerUser = Number.isFinite(maxLinks) && maxLinks > 0 ? maxLinks : 500;
   }
 
   // functuin i will use to create new entry in database and warm my cache with newly created DB entry
   async create(dto: CreateLinkDto, userId?: string) {
     const validatedUrl = validateTargetUrl(dto.originalUrl);
+
+    if (userId) {
+      const userLinkCount = await this.prisma.link.count({
+        where: { userId },
+      });
+      if (userLinkCount >= this.maxLinksPerUser) {
+        throw new ForbiddenException(
+          `Link quota exceeded (maximum ${this.maxLinksPerUser} links per account)`,
+        );
+      }
+    }
+
+    const defaultAnonymousExpiry = new Date(
+      Date.now() + this.anonymousLinkTtlDays * 24 * 60 * 60 * 1000,
+    );
+    const resolvedExpiresAt = dto.expiresAt
+      ? new Date(dto.expiresAt)
+      : userId
+        ? null
+        : defaultAnonymousExpiry;
 
     let passwordHash: string | null = null;
     if (dto.password) {
@@ -78,7 +105,7 @@ export class LinksService {
             originalUrl: validatedUrl,
             title: dto.title ?? null,
             description: dto.description ?? null,
-            expiresAt: dto.expiresAt ?? null,
+            expiresAt: resolvedExpiresAt,
             passwordHash: passwordHash,
           },
         });

@@ -1,4 +1,5 @@
 import { Controller, Get, Param, Res, Req, HttpStatus, Post, Body, UnauthorizedException, Logger } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { LinksService } from './links.service';
 import type {Response, Request} from 'express';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
@@ -19,6 +20,7 @@ export class RedirectController {
     ) {}
 
     @Public()
+    @Throttle({ default: { limit: 120, ttl: 60000 } })
     @Get(':code')
     @ApiOperation({summary: 'Redirect to original URL'})
     async redirect(
@@ -70,6 +72,7 @@ export class RedirectController {
 
 
     @Public()
+    @Throttle({ default: { limit: 5, ttl: 60000 } })
     @Post(':code')
     @ApiOperation({summary: 'Verify password and redirect'})
     async verifyAndRedirect(
@@ -86,12 +89,7 @@ export class RedirectController {
     }
 
     private enqueueClickAnalytics(linkId: string, req: Request): void {
-        const ip =
-            (req.headers['cf-connecting-ip'] as string) ||
-            (req.headers['x-forwarded-for'] as string)?.split(',')[0] ||
-            req.ip ||
-            req.socket.remoteAddress ||
-            '127.0.0.1';
+        const ip = req.ip || req.socket.remoteAddress || '127.0.0.1';
 
         const userAgent = req.headers['user-agent'] || 'Unknown';
         const referrer = req.headers['referer'] || (req.headers['referrer'] as string) || undefined;
