@@ -3,7 +3,8 @@ import { LinksService } from './links.service';
 import { PrismaService } from '../../database/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { ConfigService } from '@nestjs/config';
-import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, GoneException, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import * as argon2 from 'argon2';
 
 
 // creating fake version of dependencies
@@ -190,6 +191,104 @@ describe('LinksService', () => {
             await expect(service.resolveShortCode('test')).rejects.toThrow('Password required');
         });
 
+        it('should reject wrong passwords and allow correct passwords on protected links (cache hit & miss)', async () => {
+            const passwordHash = await argon2.hash('secret123');
+
+            // Cache hit path
+            redis.getCachedLink.mockResolvedValue({
+                id: '999',
+                originalUrl: 'https://protected.com/',
+                isActive: true,
+                expiresAt: null,
+                isProtected: true,
+            });
+            prisma.link.findUnique.mockResolvedValue({
+                id: '999',
+                shortCode: 'prot',
+                originalUrl: 'https://protected.com/',
+                isActive: true,
+                passwordHash,
+                expiresAt: null,
+            });
+
+            await expect(service.resolveShortCode('prot', 'wrong-pass')).rejects.toThrow(
+                UnauthorizedException,
+            );
+            await expect(service.resolveShortCode('prot', 'secret123')).resolves.toEqual({
+                id: '999',
+                originalUrl: 'https://protected.com/',
+            });
+
+            // Cache miss path
+            redis.getCachedLink.mockResolvedValue(null);
+            await expect(service.resolveShortCode('prot', 'wrong-pass')).rejects.toThrow(
+                UnauthorizedException,
+            );
+            await expect(service.resolveShortCode('prot', 'secret123')).resolves.toEqual({
+                id: '999',
+                originalUrl: 'https://protected.com/',
+            });
+        });
+
+        it('should throw GoneException for deactivated or expired links', async () => {
+            redis.getCachedLink.mockResolvedValue({
+                id: 'inactive-1',
+                originalUrl: 'https://example.com/',
+                isActive: false,
+                expiresAt: null,
+                isProtected: false,
+            });
+
+            await expect(service.resolveShortCode('dead')).rejects.toThrow(GoneException);
+
+            redis.getCachedLink.mockResolvedValue({
+                id: 'expired-1',
+                originalUrl: 'https://example.com/',
+                isActive: true,
+                expiresAt: new Date(Date.now() - 60_000).toISOString(),
+                isProtected: false,
+            });
+
+            await expect(service.resolveShortCode('old')).rejects.toThrow(GoneException);
+            expect(redis.invalidateCachedLink).toHaveBeenCalledWith('old');
+        });
+
+    });
+
+    describe('update()', () => {
+        it('validates and persists updated originalUrl and invalidates cache', async () => {
+            prisma.link.findFirst.mockResolvedValue({
+                id: 'link-u1',
+                shortCode: 'upd1',
+                originalUrl: 'https://old.com/',
+                isActive: true,
+                passwordHash: 'secret-hash',
+                expiresAt: null,
+            });
+            prisma.link.update.mockResolvedValue({
+                id: 'link-u1',
+                shortCode: 'upd1',
+                originalUrl: 'https://new.com/',
+                isActive: true,
+                passwordHash: 'secret-hash',
+                expiresAt: null,
+            });
+
+            const updated = await service.update(
+                'link-u1',
+                { originalUrl: 'https://new.com' },
+                'user-1',
+            );
+
+            expect(prisma.link.update).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: { id: 'link-u1' },
+                    data: expect.objectContaining({ originalUrl: 'https://new.com/' }),
+                }),
+            );
+            expect(redis.invalidateCachedLink).toHaveBeenCalledWith('upd1');
+            expect(updated).not.toHaveProperty('passwordHash');
+        });
     });
 
     describe('cache invalidation failure resilience', () => {
