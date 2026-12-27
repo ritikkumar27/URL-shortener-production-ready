@@ -14,8 +14,8 @@ export const LoginSchema = z.object({
 });
 
 export const RefreshTokenSchema = z.object({
-    refreshToken: z.string().min(1, 'Refresh token is required'),
-})
+    refreshToken: z.string().min(1, 'Refresh token is required').optional(),
+});
 
 export class RegisterDto extends createZodDto(RegisterSchema) {}
 export class LoginDto extends createZodDto(LoginSchema) {}
