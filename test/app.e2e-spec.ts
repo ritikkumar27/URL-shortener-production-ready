@@ -197,33 +197,38 @@ describe('URL Shortener HTTP Pipeline (e2e)', () => {
     await request(app.getHttpServer()).get('/api/v1/links').expect(401);
   });
 
-  it('enforces SSRF protection, password-protected redirects, refresh rotation/reuse, and analytics ownership', async () => {
-    // 1. Register user A and user B
-    const regA = await request(app.getHttpServer())
+  it('enforces HttpOnly cookies, SSRF protection, password-protected redirects, refresh rotation/reuse, and analytics ownership', async () => {
+    const agentA = request.agent(app.getHttpServer());
+    const agentB = request.agent(app.getHttpServer());
+
+    // 1. Register user A and user B; verify tokens are in HttpOnly cookies, not JSON body
+    const regA = await agentA
       .post('/api/v1/auth/register')
       .send({ email: 'usera@example.com', password: 'Password123!' })
       .expect(201);
 
-    const regB = await request(app.getHttpServer())
+    expect(regA.body).not.toHaveProperty('accessToken');
+    expect(regA.body).not.toHaveProperty('refreshToken');
+    const cookiesA = regA.headers['set-cookie'] as unknown as string[];
+    expect(cookiesA.some((c) => c.startsWith('accessToken=') && c.includes('HttpOnly'))).toBe(true);
+    const initialRefreshCookieA = cookiesA
+      .find((c) => c.startsWith('refreshToken=') && c.includes('HttpOnly'))!
+      .split(';')[0];
+
+    await agentB
       .post('/api/v1/auth/register')
       .send({ email: 'userb@example.com', password: 'Password123!' })
       .expect(201);
 
-    const tokenA = regA.body.accessToken as string;
-    const refreshA1 = regA.body.refreshToken as string;
-    const tokenB = regB.body.accessToken as string;
-
     // 2. SSRF rejection
-    await request(app.getHttpServer())
+    await agentA
       .post('/api/v1/links')
-      .set('Authorization', `Bearer ${tokenA}`)
       .send({ originalUrl: 'http://localhost:3000/admin' })
       .expect(400);
 
     // 3. Create password-protected link as User A (verify passwordHash is never leaked)
-    const created = await request(app.getHttpServer())
+    const created = await agentA
       .post('/api/v1/links')
-      .set('Authorization', `Bearer ${tokenA}`)
       .send({
         originalUrl: 'https://nestjs.com',
         customCode: 'e2e-prot',
@@ -247,33 +252,27 @@ describe('URL Shortener HTTP Pipeline (e2e)', () => {
     expect(unlocked.headers.location).toBe('https://nestjs.com/');
 
     // 5. Analytics IDOR protection: User B cannot read User A's analytics; User A can
-    await request(app.getHttpServer())
-      .get(`/api/v1/analytics/${linkId}`)
-      .set('Authorization', `Bearer ${tokenB}`)
-      .expect(404);
+    await agentB.get(`/api/v1/analytics/${linkId}`).expect(404);
+    await agentA.get(`/api/v1/analytics/${linkId}`).expect(200);
 
-    await request(app.getHttpServer())
-      .get(`/api/v1/analytics/${linkId}`)
-      .set('Authorization', `Bearer ${tokenA}`)
-      .expect(200);
+    // 6. Refresh token rotation & reuse detection via HttpOnly cookies
+    const rotated = await agentA.post('/api/v1/auth/refresh').send({}).expect(200);
+    expect(rotated.body).not.toHaveProperty('accessToken');
+    expect(rotated.body).not.toHaveProperty('refreshToken');
 
-    // 6. Refresh token rotation & reuse detection
-    const rotated = await request(app.getHttpServer())
-      .post('/api/v1/auth/refresh')
-      .send({ refreshToken: refreshA1 })
-      .expect(200);
-
-    const refreshA2 = rotated.body.refreshToken as string;
-
-    // Replaying refreshA1 must fail and revoke the family (invalidating refreshA2 too)
+    // Replaying initialRefreshCookieA must fail and revoke the family (invalidating rotated cookie too)
     await request(app.getHttpServer())
       .post('/api/v1/auth/refresh')
-      .send({ refreshToken: refreshA1 })
+      .set('Cookie', initialRefreshCookieA)
+      .send({})
       .expect(401);
 
-    await request(app.getHttpServer())
-      .post('/api/v1/auth/refresh')
-      .send({ refreshToken: refreshA2 })
-      .expect(401);
+    await agentA.post('/api/v1/auth/refresh').send({}).expect(401);
+
+    // 7. Logout clears cookies
+    const loggedOut = await agentB.post('/api/v1/auth/logout').send({}).expect(200);
+    const clearedCookies = loggedOut.headers['set-cookie'] as unknown as string[];
+    expect(clearedCookies.some((c) => c.startsWith('accessToken=;'))).toBe(true);
+    expect(clearedCookies.some((c) => c.startsWith('refreshToken=;'))).toBe(true);
   });
 });
