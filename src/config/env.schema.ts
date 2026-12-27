@@ -5,6 +5,8 @@ export const envSchema = z.object({
   PORT: z.coerce.number().default(3000),
   BASE_URL: z.string().url().default('http://localhost:3000'),
   API_PREFIX: z.string().default('api/v1'),
+  CORS_ORIGIN: z.string().default('http://localhost:4321'),
+  COOKIE_DOMAIN: z.string().optional(),
   TRUST_PROXY: z.string().default('false'),
   ANONYMOUS_LINK_TTL_DAYS: z.coerce.number().int().min(1).default(30),
   MAX_LINKS_PER_USER: z.coerce.number().int().min(1).default(500),

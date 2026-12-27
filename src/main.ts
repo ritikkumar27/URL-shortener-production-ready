@@ -22,7 +22,17 @@ async function bootstrap() {
   // app.setGlobalPrefix(apiPrefix, {exclude: [':code']});
   // Global prefix is managed explicitly on API controllers to avoid route collisions with root redirects (/:code)
   app.useGlobalPipes(new ZodValidationPipe());
-  app.enableCors();
+
+  const allowedOrigins = configService
+    .get<string>('CORS_ORIGIN', 'http://localhost:4321')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  app.enableCors({
+    origin: allowedOrigins,
+    credentials: true,
+  });
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('URL Shortener and Analytics API')
