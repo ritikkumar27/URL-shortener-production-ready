@@ -20,7 +20,11 @@ export class AnalyticsProcessor extends WorkerHost {
         private readonly configService: ConfigService,
     ) {
         super();
-        this.ipSalt = this.configService.get<string>('IP_HASH_SALT', 'default_salt');
+        const salt = this.configService.get<string>('IP_HASH_SALT', 'default_salt');
+        if (this.configService.get<string>('NODE_ENV') === 'production' && salt === 'default_salt') {
+            throw new Error('IP_HASH_SALT must be explicitly configured in production');
+        }
+        this.ipSalt = salt;
     }
 
     onModuleInit() {

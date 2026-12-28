@@ -101,10 +101,7 @@ export class AuthService {
     async refreshToken(dto: RefreshTokenDto) {
     let decoded: RefreshTokenPayload;
     try {
-      const refreshSecret = this.configService.get<string>(
-        'JWT_REFRESH_SECRET',
-        'default_refresh_secret',
-      );
+      const refreshSecret = this.getSecret('JWT_REFRESH_SECRET', 'default_refresh_secret');
       decoded = this.jwtService.verify<RefreshTokenPayload>(dto.refreshToken, {
         secret: refreshSecret,
       });
@@ -152,10 +149,7 @@ export class AuthService {
 
   async logout(dto: RefreshTokenDto) {
     try {
-      const refreshSecret = this.configService.get<string>(
-        'JWT_REFRESH_SECRET',
-        'default_refresh_secret',
-      );
+      const refreshSecret = this.getSecret('JWT_REFRESH_SECRET', 'default_refresh_secret');
       const decoded = this.jwtService.verify<RefreshTokenPayload>(dto.refreshToken, {
         secret: refreshSecret,
         ignoreExpiration: true,
@@ -172,11 +166,8 @@ export class AuthService {
   }
 
   private async generateTokens(payload: JwtPayload, existingFamilyId?: string) {
-    const accessSecret = this.configService.get<string>('JWT_SECRET', 'default_secret');
-    const refreshSecret = this.configService.get<string>(
-      'JWT_REFRESH_SECRET',
-      'default_refresh_secret',
-    );
+    const accessSecret = this.getSecret('JWT_SECRET', 'default_secret');
+    const refreshSecret = this.getSecret('JWT_REFRESH_SECRET', 'default_refresh_secret');
     const accessExpiry = this.configService.get<string>('JWT_EXPIRES_IN', '15m');
     const refreshExpiry = this.configService.get<string>('JWT_REFRESH_EXPIRES_IN', '7d');
 
@@ -211,6 +202,15 @@ export class AuthService {
       refreshToken,
       expiresIn: accessExpiry,
     };
+  }
+
+  private getSecret(key: string, testFallback: string): string {
+    const value = this.configService.get<string>(key, testFallback);
+    const isProd = this.configService.get<string>('NODE_ENV') === 'production';
+    if (isProd && (!value || value === testFallback)) {
+      throw new Error(`${key} must be explicitly configured in production`);
+    }
+    return value;
   }
 
   private hashToken(token: string): string {
