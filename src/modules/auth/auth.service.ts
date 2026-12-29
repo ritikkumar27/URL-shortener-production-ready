@@ -99,10 +99,15 @@ export class AuthService {
   }
 
     async refreshToken(dto: RefreshTokenDto) {
+    const token = dto.refreshToken;
+    if (!token) {
+      throw new UnauthorizedException('Refresh token is required');
+    }
+
     let decoded: RefreshTokenPayload;
     try {
       const refreshSecret = this.getSecret('JWT_REFRESH_SECRET', 'default_refresh_secret');
-      decoded = this.jwtService.verify<RefreshTokenPayload>(dto.refreshToken, {
+      decoded = this.jwtService.verify<RefreshTokenPayload>(token, {
         secret: refreshSecret,
       });
     } catch {
@@ -122,7 +127,7 @@ export class AuthService {
       throw new UnauthorizedException('Refresh token has been revoked');
     }
 
-    const incomingHash = this.hashToken(dto.refreshToken);
+    const incomingHash = this.hashToken(token);
 
     if (!this.timingSafeCompare(storedHash, incomingHash)) {
       this.logger.warn(
@@ -148,9 +153,14 @@ export class AuthService {
   }
 
   async logout(dto: RefreshTokenDto) {
+    const token = dto.refreshToken;
+    if (!token) {
+      return { message: 'Logged out successfully' };
+    }
+
     try {
       const refreshSecret = this.getSecret('JWT_REFRESH_SECRET', 'default_refresh_secret');
-      const decoded = this.jwtService.verify<RefreshTokenPayload>(dto.refreshToken, {
+      const decoded = this.jwtService.verify<RefreshTokenPayload>(token, {
         secret: refreshSecret,
         ignoreExpiration: true,
       });
