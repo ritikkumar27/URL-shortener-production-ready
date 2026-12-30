@@ -15,10 +15,11 @@ import { BullModule } from '@nestjs/bullmq';
 import { APP_GUARD } from '@nestjs/core';
 import { AuthModule } from './modules/auth/auth.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { HealthModule } from './modules/health/health.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 
-import {ThrottlerModule} from '@nestjs/throttler';
-import {ThrottlerGuard} from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { AppThrottlerGuard } from './common/guards/app-throttler.guard';
 
 
 
@@ -30,8 +31,9 @@ import {ThrottlerGuard} from '@nestjs/throttler';
     }),
 
     ThrottlerModule.forRoot([{
-      ttl: 60000, //miliseconds (60 seconds),
-      limit: 10,
+      name: 'default',
+      ttl: 60000, // milliseconds (60 seconds)
+      limit: 60,
     }]),
     BullModule.forRootAsync({
       inject: [ConfigService],
@@ -48,6 +50,7 @@ import {ThrottlerGuard} from '@nestjs/throttler';
     RedisModule,
     AuthModule,
     AnalyticsModule,
+    HealthModule,
   ],
   controllers: [AppController],
   providers: [AppService,
@@ -57,8 +60,7 @@ import {ThrottlerGuard} from '@nestjs/throttler';
     },
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
-
+      useClass: AppThrottlerGuard,
     },
   ],
 })

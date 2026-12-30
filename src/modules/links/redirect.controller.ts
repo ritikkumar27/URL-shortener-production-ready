@@ -1,4 +1,5 @@
-import { Controller, Get, Param, Res,Req, HttpStatus, Post, Body, UnauthorizedException } from '@nestjs/common';
+import { Controller, Get, Param, Res, Req, HttpStatus, Post, Body, UnauthorizedException, Logger } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { LinksService } from './links.service';
 import type {Response, Request} from 'express';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
@@ -10,6 +11,8 @@ import { Public } from '../../common/decorators/public.decorator';
 @ApiTags('Redirect')
 @Controller()
 export class RedirectController {
+    private readonly logger = new Logger(RedirectController.name);
+
     constructor(
         private readonly linksService: LinksService,
         private readonly analyticsService: AnalyticsService,
@@ -17,6 +20,7 @@ export class RedirectController {
     ) {}
 
     @Public()
+    @Throttle({ default: { limit: 120, ttl: 60000 } })
     @Get(':code')
     @ApiOperation({summary: 'Redirect to original URL'})
     async redirect(
@@ -31,23 +35,7 @@ export class RedirectController {
             try {
         const link = await this.linksService.resolveShortCode(code);
 
-        const ip = 
-            (req.headers['cf-connecting-ip'] as string) ||
-            (req.headers['x-forwarded-for'] as string)?.split(',')[0] ||
-            req.ip ||
-            req.socket.remoteAddress ||
-            '127.0.0.1';
-
-        const userAgent = req.headers['user-agent'] || 'Unknown';
-        const referrer = req.headers['referer'] || req.headers['referrer'] as string || undefined;
-
-        this.analyticsService.trackClick({
-            linkId: link.id,
-            ip,
-            userAgent,
-            referrer,
-            timestamp: new Date().toISOString(),
-        }).catch(() => {});
+        this.enqueueClickAnalytics(link.id, req);
         
         return res.redirect(HttpStatus.FOUND, link.originalUrl);
 
@@ -80,33 +68,11 @@ export class RedirectController {
         }
         throw error;
     }
-        // const link = await this.linksService.resolveShortCode(code);
-
-        // const ip = 
-        //     (req.headers['cf-connecting-ip'] as string) ||
-        //     (req.headers['x-forwarded-for'] as string)?.split(',')[0] ||
-        //     req.ip ||
-        //     req.socket.remoteAddress ||
-        //     '127.0.0.1';
-
-        // const userAgent = req.headers['user-agent'] || 'Unknown';
-        // const referrer = req.headers['referer'] || req.headers['referrer'] as string || undefined;
-
-
-        // this.analyticsService.trackClick({
-        //     linkId: link.id,
-        //     ip,
-        //     userAgent,
-        //     referrer,
-        //     timestamp: new Date().toISOString(),
-        // }).catch(() => {});
-
-        
-        // return res.redirect(HttpStatus.FOUND, link.originalUrl);
     }
 
 
     @Public()
+    @Throttle({ default: { limit: 5, ttl: 60000 } })
     @Post(':code')
     @ApiOperation({summary: 'Verify password and redirect'})
     async verifyAndRedirect(
@@ -117,25 +83,30 @@ export class RedirectController {
     ){
         const link = await this.linksService.resolveShortCode(code, password);
 
-        const ip = (req.headers['cf-connecting-ip'] as string) || 
-            (req.headers['x-forwarded-for'] as string)?.split(',')[0] ||
-            req.ip ||
-            req.socket.remoteAddress ||
-            '127.0.0.1';
-
-
-        const userAgent = req.headers['user-agent'] || 'Unknown';
-        const referrer = req.headers['referer'] || req.headers['referrer'] as string || undefined;
-
-        this.analyticsService.trackClick({
-            linkId: link.id,
-            ip,
-            userAgent,
-            referrer,
-            timestamp: new Date().toISOString(),
-        }).catch(() => {});
+        this.enqueueClickAnalytics(link.id, req);
 
         return res.redirect(HttpStatus.FOUND, link.originalUrl);
+    }
+
+    private enqueueClickAnalytics(linkId: string, req: Request): void {
+        const ip = req.ip || req.socket.remoteAddress || '127.0.0.1';
+
+        const userAgent = req.headers['user-agent'] || 'Unknown';
+        const referrer = req.headers['referer'] || (req.headers['referrer'] as string) || undefined;
+
+        this.analyticsService
+            .trackClick({
+                linkId,
+                ip,
+                userAgent,
+                referrer,
+                timestamp: new Date().toISOString(),
+            })
+            .catch((err) => {
+                this.logger.warn(
+                    `Click analytics dropped for link ${linkId}: ${err?.message ?? err}`,
+                );
+            });
     }
 
 

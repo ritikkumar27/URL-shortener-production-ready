@@ -1,5 +1,6 @@
 import {
   Controller,
+  ExecutionContext,
   Get,
   Post,
   Patch,
@@ -11,6 +12,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiPropertyOptional, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { LinksService } from './links.service';
 import { CreateLinkDto, UpdateLinkDto, PaginationQueryDto } from './dto/links.dto';
 import { CurrentUser, UserPayLoad } from '../../common/decorators/current-user.decorator';
@@ -24,6 +26,13 @@ export class LinksController {
 
 
   @Public()
+  @Throttle({
+    default: {
+      ttl: 60000,
+      limit: (ctx: ExecutionContext) =>
+        ctx.switchToHttp().getRequest().user ? 30 : 10,
+    },
+  })
   @Post()
   @ApiOperation({ summary: 'Create a shortened link' })
   @ApiResponse({ status: 201, description: 'Short link successfully creted' })

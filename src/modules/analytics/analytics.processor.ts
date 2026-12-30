@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {Job} from 'bullmq';
 import {UAParser} from 'ua-parser-js';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { ANALYTICS_QUEUE, RECORD_CLICK_JOB, ClickEventPayload } from './analytics.constants';
 import * as geoip from 'geoip-lite';
@@ -19,7 +20,11 @@ export class AnalyticsProcessor extends WorkerHost {
         private readonly configService: ConfigService,
     ) {
         super();
-        this.ipSalt = this.configService.get<string>('IP_HASH_SALT', 'default_salt');
+        const salt = this.configService.get<string>('IP_HASH_SALT', 'default_salt');
+        if (this.configService.get<string>('NODE_ENV') === 'production' && salt === 'default_salt') {
+            throw new Error('IP_HASH_SALT must be explicitly configured in production');
+        }
+        this.ipSalt = salt;
     }
 
     onModuleInit() {
@@ -81,10 +86,19 @@ export class AnalyticsProcessor extends WorkerHost {
             this.logger.debug(`Click recorded for linkId: ${linkId} [${country} / ${browser} / ${deviceType}]`);
 
 
-        }catch (err) {
+        } catch (err) {
+            if (
+                err instanceof Prisma.PrismaClientKnownRequestError &&
+                (err.code === 'P2025' || err.code === 'P2003')
+            ) {
+                this.logger.warn(
+                    `Skipping analytics job ${job.id}: link '${linkId}' no longer exists`,
+                );
+                return;
+            }
+
             this.logger.error(`Failed to process click analytics for link ${linkId}:`, err);
             throw err;
-
         }
     }
 

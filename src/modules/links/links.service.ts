@@ -7,6 +7,7 @@ import {
     GoneException,
     UnauthorizedException,
     BadRequestException,
+    ForbiddenException,
 } from '@nestjs/common';
 
 import { Prisma } from '@prisma/client';
@@ -23,19 +24,46 @@ import { ConfigService } from '@nestjs/config';
 @Injectable()
 export class LinksService {
   private readonly logger = new Logger(LinksService.name);
-  private readonly baseUrl : string;
+  private readonly baseUrl: string;
+  private readonly anonymousLinkTtlDays: number;
+  private readonly maxLinksPerUser: number;
+  private readonly staleCacheCodes = new Set<string>();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly redisService: RedisService,
     private readonly configService: ConfigService
   ) {
-    this.baseUrl = this.configService.get<string>('BASE_URL', 'http://localhost:3000')
+    this.baseUrl = this.configService.get<string>('BASE_URL', 'http://localhost:3000');
+    const ttlDays = Number(this.configService.get('ANONYMOUS_LINK_TTL_DAYS', 30));
+    this.anonymousLinkTtlDays = Number.isFinite(ttlDays) && ttlDays > 0 ? ttlDays : 30;
+    const maxLinks = Number(this.configService.get('MAX_LINKS_PER_USER', 500));
+    this.maxLinksPerUser = Number.isFinite(maxLinks) && maxLinks > 0 ? maxLinks : 500;
   }
 
   // functuin i will use to create new entry in database and warm my cache with newly created DB entry
   async create(dto: CreateLinkDto, userId?: string) {
     const validatedUrl = validateTargetUrl(dto.originalUrl);
+
+    if (userId) {
+      const userLinkCount = await this.prisma.link.count({
+        where: { userId },
+      });
+      if (userLinkCount >= this.maxLinksPerUser) {
+        throw new ForbiddenException(
+          `Link quota exceeded (maximum ${this.maxLinksPerUser} links per account)`,
+        );
+      }
+    }
+
+    const defaultAnonymousExpiry = new Date(
+      Date.now() + this.anonymousLinkTtlDays * 24 * 60 * 60 * 1000,
+    );
+    const resolvedExpiresAt = dto.expiresAt
+      ? new Date(dto.expiresAt)
+      : userId
+        ? null
+        : defaultAnonymousExpiry;
 
     let passwordHash: string | null = null;
     if (dto.password) {
@@ -77,7 +105,7 @@ export class LinksService {
             originalUrl: validatedUrl,
             title: dto.title ?? null,
             description: dto.description ?? null,
-            expiresAt: dto.expiresAt ?? null,
+            expiresAt: resolvedExpiresAt,
             passwordHash: passwordHash,
           },
         });
@@ -89,6 +117,8 @@ export class LinksService {
           expiresAt: link.expiresAt ? link.expiresAt.toISOString() : null,
           isProtected: !!link.passwordHash,
         });
+
+        this.staleCacheCodes.delete(link.shortCode);
 
         const { passwordHash: _, ...safeLink } = link;
         return safeLink;
@@ -118,8 +148,10 @@ export class LinksService {
 
   // function i will use for getting the original url from shortcode
   async resolveShortCode(shortCode: string, password?: string): Promise<{originalUrl: string, id: string}> {
-    
-    const cached = await this.redisService.getCachedLink(shortCode);
+    const isMarkedStale = this.staleCacheCodes.has(shortCode);
+    const cached = isMarkedStale
+      ? null
+      : await this.redisService.getCachedLink(shortCode);
 
     //cache hit
     if (cached) {
@@ -130,7 +162,7 @@ export class LinksService {
       }
 
       if (cached.expiresAt && new Date(cached.expiresAt) < new Date()) {
-        await this.redisService.invalidateCachedLink(shortCode);
+        await this.invalidateCacheOrMarkStale(shortCode);
         throw new GoneException('This short URL has expired');
       }
 
@@ -163,14 +195,23 @@ export class LinksService {
     });
 
     if (!link) {
+      if (isMarkedStale) {
+        await this.invalidateCacheOrMarkStale(shortCode);
+      }
       throw new NotFoundException(`Short Link '${shortCode}' not found`);
     }
 
     if (!link.isActive) {
+      if (isMarkedStale) {
+        await this.invalidateCacheOrMarkStale(shortCode);
+      }
       throw new GoneException('This short URL has been deactivated');
     }
 
     if (link.expiresAt && link.expiresAt < new Date()) {
+      if (isMarkedStale) {
+        await this.invalidateCacheOrMarkStale(shortCode);
+      }
       throw new GoneException('This short URL has expired');
     }
 
@@ -184,6 +225,10 @@ export class LinksService {
        }
      }
 
+    let canClearStale = true;
+    if (isMarkedStale) {
+      canClearStale = await this.redisService.invalidateCachedLink(link.shortCode);
+    }
 
     await this.redisService.setCachedLink(link.shortCode, {
       id: link.id,
@@ -192,6 +237,10 @@ export class LinksService {
       expiresAt: link.expiresAt ? link.expiresAt.toISOString() : null,
       isProtected: !!link.passwordHash,
     });
+
+    if (isMarkedStale && canClearStale) {
+      this.staleCacheCodes.delete(link.shortCode);
+    }
 
     return { originalUrl: link.originalUrl, id: link.id };
   }
@@ -228,7 +277,7 @@ export class LinksService {
         },
     });
 
-    await this.redisService.invalidateCachedLink(link.shortCode);
+    await this.invalidateCacheOrMarkStale(link.shortCode);
     const { passwordHash: _, ...safeLink } = updated;
     return safeLink;
   }
@@ -302,10 +351,22 @@ export class LinksService {
 
     await this.prisma.link.delete({where: {id}});
 
-    await this.redisService.invalidateCachedLink(link.shortCode);
+    await this.invalidateCacheOrMarkStale(link.shortCode);
 
     return {message: 'Link successfully deleted'};
     
+  }
+
+  private async invalidateCacheOrMarkStale(shortCode: string): Promise<void> {
+    const invalidated = await this.redisService.invalidateCachedLink(shortCode);
+    if (!invalidated) {
+      this.staleCacheCodes.add(shortCode);
+      this.logger.error(
+        `Cache invalidation failed for '${shortCode}'. Marked for DB read-through.`,
+      );
+    } else {
+      this.staleCacheCodes.delete(shortCode);
+    }
   }
 
 
