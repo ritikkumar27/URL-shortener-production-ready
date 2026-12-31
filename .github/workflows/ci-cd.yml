@@ -43,6 +43,9 @@ jobs:
       - name: TypeScript typecheck
         run: npx tsc --noEmit --incremental false
 
+      - name: Verify Nest build entrypoint
+        run: pnpm build && test -f dist/main.js
+
       - name: Run unit tests
         run: pnpm test
 
