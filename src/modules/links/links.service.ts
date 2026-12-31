@@ -34,7 +34,9 @@ export class LinksService {
     private readonly redisService: RedisService,
     private readonly configService: ConfigService
   ) {
-    this.baseUrl = this.configService.get<string>('BASE_URL', 'http://localhost:3000');
+    this.baseUrl = this.configService
+      .get<string>('BASE_URL', 'http://localhost:3000')
+      .replace(/\/+$/, '');
     const ttlDays = Number(this.configService.get('ANONYMOUS_LINK_TTL_DAYS', 30));
     this.anonymousLinkTtlDays = Number.isFinite(ttlDays) && ttlDays > 0 ? ttlDays : 30;
     const maxLinks = Number(this.configService.get('MAX_LINKS_PER_USER', 500));
@@ -120,8 +122,7 @@ export class LinksService {
 
         this.staleCacheCodes.delete(link.shortCode);
 
-        const { passwordHash: _, ...safeLink } = link;
-        return safeLink;
+        return this.formatLinkResponse(link);
       } catch (error) {
         if (
           error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -278,8 +279,7 @@ export class LinksService {
     });
 
     await this.invalidateCacheOrMarkStale(link.shortCode);
-    const { passwordHash: _, ...safeLink } = updated;
-    return safeLink;
+    return this.formatLinkResponse(updated);
   }
 
   async findOne(id: string, userId?: string){
@@ -294,11 +294,7 @@ export class LinksService {
         throw new NotFoundException('Link not found');
     }
 
-    const { passwordHash: _, ...safeLink } = link;
-    return {
-      ...safeLink,
-      shortUrl: `${this.baseUrl}/${link.shortCode}`,
-    };
+    return this.formatLinkResponse(link);
   }
 
   async findAll(userId?: string, page = 1, limit = 10){
@@ -319,13 +315,7 @@ export class LinksService {
     const totalPages = Math.ceil(total/limit);
 
     return {
-      data: links.map((link) => {
-        const {passwordHash: _, ...safeLink} = link;
-        return {
-          ...safeLink,
-          shortUrl: `${this.baseUrl}/${link.shortCode}`,
-        };
-      }),
+      data: links.map((link) => this.formatLinkResponse(link)),
       meta: {
         total,
         page,
@@ -369,6 +359,16 @@ export class LinksService {
     }
   }
 
+
+  private formatLinkResponse<
+    T extends { passwordHash?: string | null; shortCode: string },
+  >(link: T) {
+    const { passwordHash: _, ...safeLink } = link;
+    return {
+      ...safeLink,
+      shortUrl: `${this.baseUrl}/${link.shortCode}`,
+    };
+  }
 
   private async generateUniqueShortCode(maxRetries = 5): Promise<string> {
     for (let attempt = 0; attempt < maxRetries; attempt++) {

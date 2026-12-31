@@ -134,6 +134,7 @@ describe('URL Shortener Real-DB Integration (Postgres + Redis + Prisma Migrate)'
 
     const linkId = createRes.body.id as string;
     expect(createRes.body.shortCode).toBe('int-test-1');
+    expect(createRes.body.shortUrl).toBe('http://localhost:3000/int-test-1');
 
     // 5. Follow redirect (caches in Redis + enqueues BullMQ analytics job)
     const redirectRes = await request(server)

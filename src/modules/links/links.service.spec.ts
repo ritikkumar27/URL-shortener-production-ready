@@ -86,6 +86,7 @@ describe('LinksService', () => {
                 id: '123',
                 originalUrl: 'https://google.com/', 
                 shortCode: 'my-custom-code',
+                shortUrl: 'http://localhost:3000/my-custom-code',
                 isActive: true,
                 expiresAt: null
             };
@@ -288,6 +289,7 @@ describe('LinksService', () => {
             );
             expect(redis.invalidateCachedLink).toHaveBeenCalledWith('upd1');
             expect(updated).not.toHaveProperty('passwordHash');
+            expect(updated.shortUrl).toBe('http://localhost:3000/upd1');
         });
     });
 
