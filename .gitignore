@@ -206,7 +206,6 @@ vite.svg
 .agents
 .claude
 .windsurf
-/prisma/migrations/
 /prisma/*.db
 /prisma/*.db-journal
 skills-lock.json
