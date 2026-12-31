@@ -35,6 +35,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify Prisma migrations are committed
+        run: test -n "$(find prisma/migrations -name 'migration.sql' 2>/dev/null)"
+
       - name: Generate Prisma client
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/test
@@ -48,6 +51,9 @@ jobs:
 
       - name: Run unit tests
         run: pnpm test
+
+      - name: Run Testcontainers real-DB integration tests
+        run: pnpm test:integration
 
   build-and-push:
     name: Build & Push Backend Images to GHCR
